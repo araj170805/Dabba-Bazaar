@@ -2,47 +2,17 @@
 
 from datetime import datetime
 from decimal import Decimal
-import re
 from typing import Literal
 import uuid
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-
-_PHONE_RE = re.compile(r"^\+?[0-9][0-9\s\-]{5,18}[0-9]$")
-
-
-def _normalize_required_text(value: str, field_name: str) -> str:
-    cleaned = value.strip()
-    if not cleaned:
-        raise ValueError(f"{field_name} cannot be blank")
-    return cleaned
-
-
-def _normalize_optional_text(value: str | None) -> str | None:
-    if value is None:
-        return None
-    cleaned = value.strip()
-    return cleaned or None
-
-
-def _normalize_email(value: str) -> str:
-    return value.strip().lower()
-
-
-def _validate_phone(value: str | None, *, required: bool = False) -> str | None:
-    if value is None:
-        if required:
-            raise ValueError("Phone number is required")
-        return None
-    cleaned = re.sub(r"[\s\-]+", "", value.strip())
-    if not cleaned:
-        if required:
-            raise ValueError("Phone number cannot be blank")
-        return None
-    if not _PHONE_RE.match(value.strip()) or len(cleaned) < 7 or len(cleaned) > 20:
-        raise ValueError("Phone number must be 7 to 20 digits with optional '+' prefix")
-    return cleaned
+from app.schemas.validators import (
+    normalize_email,
+    normalize_optional_text,
+    normalize_required_text,
+    validate_phone,
+)
 
 
 def _validate_password_policy(password: str) -> str:
@@ -70,15 +40,12 @@ class CustomerRegisterRequest(BaseModel):
     @field_validator("full_name")
     @classmethod
     def validate_full_name(cls, value: str) -> str:
-        cleaned = _normalize_required_text(value, "full_name")
-        if len(cleaned) < 2:
-            raise ValueError("full_name must be at least 2 characters")
-        return cleaned
+        return normalize_required_text(value, "full_name", min_length=2)
 
     @field_validator("email")
     @classmethod
-    def normalize_email(cls, value: EmailStr) -> str:
-        return _normalize_email(str(value))
+    def normalize_email_field(cls, value: EmailStr) -> str:
+        return normalize_email(str(value))
 
     @field_validator("password")
     @classmethod
@@ -88,7 +55,7 @@ class CustomerRegisterRequest(BaseModel):
     @field_validator("phone_number")
     @classmethod
     def validate_phone_number(cls, value: str | None) -> str | None:
-        return _validate_phone(value, required=False)
+        return validate_phone(value, required=False)
 
 
 class ProviderRegisterRequest(CustomerRegisterRequest):
@@ -111,24 +78,24 @@ class ProviderRegisterRequest(CustomerRegisterRequest):
     @field_validator("business_name", "address_line_1", "city", "state", "postal_code")
     @classmethod
     def validate_required_strings(cls, value: str, info) -> str:
-        return _normalize_required_text(value, info.field_name)
+        return normalize_required_text(value, info.field_name)
 
     @field_validator("description", "address_line_2")
     @classmethod
     def clean_optional_strings(cls, value: str | None) -> str | None:
-        return _normalize_optional_text(value)
+        return normalize_optional_text(value)
 
     @field_validator("contact_email")
     @classmethod
     def normalize_contact_email(cls, value: EmailStr | None) -> str | None:
         if value is None:
             return None
-        return _normalize_email(str(value))
+        return normalize_email(str(value))
 
     @field_validator("contact_phone")
     @classmethod
     def validate_contact_phone(cls, value: str) -> str:
-        validated = _validate_phone(value, required=True)
+        validated = validate_phone(value, required=True)
         assert validated is not None
         return validated
 
@@ -143,8 +110,8 @@ class LoginRequest(BaseModel):
 
     @field_validator("email")
     @classmethod
-    def normalize_email(cls, value: EmailStr) -> str:
-        return _normalize_email(str(value))
+    def normalize_email_field(cls, value: EmailStr) -> str:
+        return normalize_email(str(value))
 
 
 class RefreshTokenRequest(BaseModel):
@@ -157,7 +124,7 @@ class RefreshTokenRequest(BaseModel):
     @field_validator("refresh_token")
     @classmethod
     def strip_token(cls, value: str) -> str:
-        return _normalize_required_text(value, "refresh_token")
+        return normalize_required_text(value, "refresh_token")
 
 
 class LogoutRequest(RefreshTokenRequest):
