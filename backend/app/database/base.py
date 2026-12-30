@@ -25,4 +25,4 @@ def register_models() -> None:
     Future feature modules should import their ORM models here when added
     so Alembic autogenerate detects schema changes automatically.
     """
-    return None
+    import app.models  # noqa: F401
