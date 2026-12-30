@@ -110,6 +110,8 @@ def test_validation_and_unhandled_exceptions_are_sanitized(
 
 def test_production_settings_validation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("JWT_SECRET_KEY", raising=False)
+    valid_secret = "9f8d7c6b5a4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c"
 
     with pytest.raises(ValidationError):
         Settings(
@@ -118,6 +120,7 @@ def test_production_settings_validation(monkeypatch: pytest.MonkeyPatch) -> None
             DEBUG=True,
             DATABASE_URL="postgresql+psycopg://prod:strongpass@db.internal:5432/tiffin",
             CORS_ORIGINS=["https://tiffinconnect.example.com"],
+            JWT_SECRET_KEY=valid_secret,
         )
 
     with pytest.raises(ValidationError):
@@ -126,6 +129,7 @@ def test_production_settings_validation(monkeypatch: pytest.MonkeyPatch) -> None
             ENVIRONMENT="production",
             DEBUG=False,
             CORS_ORIGINS=["https://tiffinconnect.example.com"],
+            JWT_SECRET_KEY=valid_secret,
         )
 
     with pytest.raises(ValidationError):
@@ -135,6 +139,16 @@ def test_production_settings_validation(monkeypatch: pytest.MonkeyPatch) -> None
             DEBUG=False,
             DATABASE_URL="postgresql+psycopg://prod:strongpass@db.internal:5432/tiffin",
             CORS_ORIGINS=["*"],
+            JWT_SECRET_KEY=valid_secret,
+        )
+
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            ENVIRONMENT="production",
+            DEBUG=False,
+            DATABASE_URL="postgresql+psycopg://prod:strongpass@db.internal:5432/tiffin",
+            CORS_ORIGINS=["https://tiffinconnect.example.com"],
         )
 
     prod_settings = Settings(
@@ -143,6 +157,7 @@ def test_production_settings_validation(monkeypatch: pytest.MonkeyPatch) -> None
         DEBUG=False,
         DATABASE_URL="postgresql+psycopg://prod:strongpass@db.internal:5432/tiffin",
         CORS_ORIGINS="https://app.tiffinconnect.example.com,https://admin.tiffinconnect.example.com",
+        JWT_SECRET_KEY=valid_secret,
     )
     assert prod_settings.is_production is True
     assert prod_settings.CORS_ORIGINS == [

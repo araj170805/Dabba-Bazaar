@@ -13,6 +13,7 @@ os.environ["ENVIRONMENT"] = "testing"
 os.environ["DEBUG"] = "false"
 os.environ["DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
 os.environ["LOG_LEVEL"] = "WARNING"
+os.environ["JWT_SECRET_KEY"] = "test-suite-jwt-signing-key-at-least-32-chars"
 
 from app.core.config import Settings, get_settings  # noqa: E402
 from app.main import create_application  # noqa: E402
@@ -28,6 +29,7 @@ def test_settings() -> Settings:
         DATABASE_URL="sqlite+pysqlite:///:memory:",
         CORS_ORIGINS=["http://localhost:3000"],
         LOG_LEVEL="WARNING",
+        JWT_SECRET_KEY="test-suite-jwt-signing-key-at-least-32-chars",
     )
 
 

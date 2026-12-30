@@ -23,12 +23,107 @@ class AppException(Exception):
         status_code: int = status.HTTP_400_BAD_REQUEST,
         code: str = "APP_ERROR",
         details: Any = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.code = code
         self.details = details
+        self.headers = headers
+
+
+class BadRequestError(AppException):
+    """Raised when a client request violates business or semantic rules."""
+
+    def __init__(
+        self,
+        message: str = "Bad request",
+        *,
+        code: str = "BAD_REQUEST",
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code=code,
+            details=details,
+        )
+
+
+class UnauthorizedError(AppException):
+    """Raised when authentication credentials are missing, invalid, or expired."""
+
+    def __init__(
+        self,
+        message: str = "Authentication required",
+        *,
+        code: str = "UNAUTHORIZED",
+        details: Any = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        merged_headers = {"WWW-Authenticate": "Bearer", **(headers or {})}
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code=code,
+            details=details,
+            headers=merged_headers,
+        )
+
+
+class ForbiddenError(AppException):
+    """Raised when an authenticated user lacks permission or active status."""
+
+    def __init__(
+        self,
+        message: str = "You do not have permission to perform this action",
+        *,
+        code: str = "FORBIDDEN",
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_403_FORBIDDEN,
+            code=code,
+            details=details,
+        )
+
+
+class NotFoundError(AppException):
+    """Raised when a requested resource does not exist."""
+
+    def __init__(
+        self,
+        message: str = "Resource not found",
+        *,
+        code: str = "NOT_FOUND",
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_404_NOT_FOUND,
+            code=code,
+            details=details,
+        )
+
+
+class ConflictError(AppException):
+    """Raised when an operation conflicts with existing persisted state."""
+
+    def __init__(
+        self,
+        message: str = "Resource already exists",
+        *,
+        code: str = "CONFLICT",
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_409_CONFLICT,
+            code=code,
+            details=details,
+        )
 
 
 class ServiceUnavailableError(AppException):
@@ -60,6 +155,7 @@ def _error_json_response(
     code: str,
     message: str,
     details: Any = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     request_id = _resolve_request_id(request)
     body = ErrorResponse(
@@ -70,11 +166,13 @@ def _error_json_response(
             details=details,
         )
     )
-    headers = {"X-Request-ID": request_id} if request_id else None
+    response_headers = dict(headers) if headers else {}
+    if request_id:
+        response_headers["X-Request-ID"] = request_id
     return JSONResponse(
         status_code=status_code,
         content=body.model_dump(exclude_none=True),
-        headers=headers,
+        headers=response_headers or None,
     )
 
 
@@ -90,6 +188,7 @@ async def app_exception_handler(request: Request, exc: AppException) -> JSONResp
         code=exc.code,
         message=exc.message,
         details=exc.details,
+        headers=exc.headers,
     )
 
 

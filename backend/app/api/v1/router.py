@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-api_router = APIRouter()
+from app.api.v1.auth import router as auth_router
 
-# Future domain routers (auth, users, providers, meals, orders, payments)
-# will be mounted on api_router in subsequent implementation steps.
+api_router = APIRouter()
+api_router.include_router(auth_router)

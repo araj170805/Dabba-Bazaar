@@ -2,7 +2,7 @@
 
 TiffinConnect is a hyperlocal multi-vendor tiffin marketplace connecting customers with local home-style meal providers. Customers can discover nearby providers, browse daily menus, place orders, and pay online, while providers manage kitchen profiles, menus, and incoming orders.
 
-> **Current Status:** Step 1 — Backend Project Foundation & Infrastructure.
+> **Current Status:** Step 3 — Authentication, JWT Session Management, and Role-Based Authorization.
 
 ## Technology Stack
 
@@ -38,24 +38,42 @@ tiffin/
     ├── alembic.ini
     ├── app/
     │   ├── api/
+    │   │   ├── dependencies/
+    │   │   │   └── auth.py     # Auth, RBAC, and ownership dependencies
     │   │   ├── health.py       # /health and /health/ready endpoints
     │   │   └── v1/
+    │   │       ├── auth.py     # /api/v1/auth endpoints
     │   │       └── router.py   # Versioned /api/v1 router
     │   ├── core/
     │   │   ├── config.py       # Pydantic Settings configuration
     │   │   ├── exceptions.py   # AppException & centralized error handlers
-    │   │   └── logging.py      # Structured JSON logging with request_id
+    │   │   ├── logging.py      # Structured JSON logging with request_id
+    │   │   └── security.py     # Argon2id hashing, PyJWT, SHA-256 token digests
     │   ├── database/
     │   │   ├── base.py         # Declarative Base & model registration
     │   │   └── session.py      # Engine, pooling, SessionLocal, get_db
     │   ├── middleware/
     │   │   └── request_id.py   # X-Request-ID ASGI middleware
+    │   ├── models/
+    │   │   ├── address.py      # CustomerAddress ORM model
+    │   │   ├── enums.py        # UserRole, UserStatus, VerificationStatus
+    │   │   ├── meal.py         # Meal ORM model
+    │   │   ├── meal_category.py# MealCategory ORM model
+    │   │   ├── provider.py     # ProviderProfile ORM model
+    │   │   ├── refresh_token.py# RefreshToken persistence ORM model
+    │   │   └── user.py         # User ORM model
     │   ├── schemas/
+    │   │   ├── auth.py         # Auth & user response Pydantic v2 schemas
     │   │   └── common.py       # Health, readiness, and error schemas
+    │   ├── services/
+    │   │   └── auth_service.py # Registration, login, rotation, logout logic
     │   └── main.py             # FastAPI app factory & lifespan
     ├── tests/
     │   ├── conftest.py         # Isolated test configuration & fixtures
+    │   ├── test_auth_postgres.py
+    │   ├── test_auth_unit.py
     │   ├── test_health.py
+    │   ├── test_models_postgres.py
     │   └── test_readiness.py
     ├── .dockerignore
     ├── .env.example
@@ -91,6 +109,10 @@ Key environment variables (defined in `backend/.env.example`):
 | `DATABASE_URL` | `postgresql+psycopg://postgres:postgres@localhost:5432/tiffinconnect` | SQLAlchemy PostgreSQL connection string |
 | `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Allowed CORS origins (JSON list or comma-separated) |
 | `LOG_LEVEL` | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) |
+| `JWT_SECRET_KEY` | *(required, >=32 chars)* | HMAC signing secret for JWTs (validated strictly in production) |
+| `JWT_ALGORITHM` | `HS256` | Allowed JWT signing algorithm (`HS256`, `HS384`, `HS512`) |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Short-lived access token lifetime in minutes |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `7` | Refresh token session lifetime in days |
 
 ## Installation (Local Virtual Environment)
 
@@ -127,6 +149,132 @@ docker compose logs -f
 docker compose down
 ```
 
+## Authentication & Authorization
+
+### Architecture & Flows
+
+- **Password Hashing:** Argon2id via `pwdlib[argon2]`, with constant-time dummy verification on unknown-email login attempts.
+- **Registration (`POST /api/v1/auth/register/customer`, `POST /api/v1/auth/register/provider`):**
+  - Normalizes emails (`strip().lower()`) and enforces case-insensitive uniqueness via `uq_users_email_lower`.
+  - Rejects unexpected fields (`extra="forbid"`) and never accepts `role` or `status` from clients (`admin` cannot register publicly).
+  - Provider registration creates `User` (`role="provider"`, `status="active"`) and `ProviderProfile` (`verification_status="pending"`) atomically in one transaction.
+- **Login (`POST /api/v1/auth/login`):**
+  - Returns generic `401` (`INVALID_CREDENTIALS`) for wrong password or unknown email without revealing email existence.
+  - Enforces active account policy: `pending`, `suspended`, and `deactivated` accounts are rejected with `403` (`ACCOUNT_INACTIVE`).
+  - Updates `last_login_at` only upon successful login.
+- **JWT & Refresh Token Persistence:**
+  - Issues short-lived access JWTs (`type="access"`) and longer-lived refresh JWTs (`type="refresh"`) with `sub`, `jti`, `iat`, `exp`, and `type`.
+  - `refresh_tokens` stores only SHA-256 digests (`token_hash`) linked to `token_family_id` (`ON DELETE CASCADE`).
+  - `POST /api/v1/auth/refresh` acquires a PostgreSQL row lock (`SELECT ... FOR UPDATE`), validates `type="refresh"` and active DB user status, and atomically rotates the token. Reusing a revoked refresh token triggers family-wide revocation.
+  - `POST /api/v1/auth/logout` idempotently revokes the refresh token session.
+- **DB-Backed Authorization (`app/api/dependencies/auth.py`):**
+  - `get_current_user` loads fresh `User` state from PostgreSQL on every protected request (never trusts stale token role claims), `get_current_active_user` enforces `status == "active"`, and `require_roles` / `require_customer` / `require_provider` / `require_admin` enforce RBAC (`401` with `WWW-Authenticate: Bearer`, `403` for unauthorized/inactive).
+- **Documented Limitations (Step 3 Scope):**
+  - Email and phone OTP verification delivery are not implemented yet (`is_email_verified` and `is_phone_verified` default to `false`).
+  - Single-secret symmetric JWT signing (`HS256` default) is used rather than asymmetric JWKS key rotation.
+
+## Database Schema & Domain Models
+
+The relational schema (`227f03d892d9` → `588cb5ebec22`) defines six tables in PostgreSQL (`users`, `refresh_tokens`, `provider_profiles`, `customer_addresses`, `meal_categories`, `meals`):
+
+```mermaid
+erDiagram
+    users ||--o| provider_profiles : "has (1:1)"
+    users ||--o{ customer_addresses : "owns (1:N)"
+    provider_profiles ||--o{ meals : "offers (1:N)"
+    meal_categories ||--o{ meals : "classifies (1:N)"
+
+    users {
+        uuid id PK
+        varchar full_name
+        varchar email UK
+        varchar phone_number UK
+        varchar password_hash
+        boolean is_email_verified
+        boolean is_phone_verified
+        timestamptz last_login_at
+        varchar role
+        varchar status
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    provider_profiles {
+        uuid id PK
+        uuid user_id FK,UK
+        varchar business_name
+        text description
+        varchar contact_email
+        varchar contact_phone
+        varchar address_line_1
+        varchar address_line_2
+        varchar city
+        varchar state
+        varchar postal_code
+        numeric latitude
+        numeric longitude
+        varchar verification_status
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    customer_addresses {
+        uuid id PK
+        uuid user_id FK
+        varchar label
+        varchar recipient_name
+        varchar phone_number
+        varchar address_line
+        varchar landmark
+        varchar city
+        varchar state
+        varchar postal_code
+        numeric latitude
+        numeric longitude
+        boolean is_default
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    meal_categories {
+        uuid id PK
+        varchar name UK
+        varchar slug UK
+        text description
+        boolean is_active
+        timestamptz created_at
+    }
+
+    meals {
+        uuid id PK
+        uuid provider_id FK
+        uuid category_id FK
+        varchar name
+        text description
+        numeric price
+        varchar image_url
+        boolean is_available
+        integer preparation_time_minutes
+        timestamptz created_at
+        timestamptz updated_at
+    }
+```
+
+### Tables & Relationships
+
+- **`users`**: Platform accounts (`customer`, `provider`, `admin`) with UUID PKs, unique `email`, partial unique `phone_number` (`WHERE phone_number IS NOT NULL`), and nullable auth-ready fields (`password_hash`, verification flags, `last_login_at`).
+- **`provider_profiles`**: Kitchen/vendor profiles in a strict **1:1** relationship with `users` (`user_id` unique FK with `ON DELETE CASCADE`).
+- **`customer_addresses`**: Customer delivery addresses in a **1:N** relationship with `users` (`ON DELETE CASCADE`), enforced with a partial unique index allowing at most one `is_default = TRUE` address per customer.
+- **`meal_categories`**: Meal taxonomy with unique `name` and lowercase kebab-case `slug`.
+- **`meals`**: Provider menu items linked **N:1** to `provider_profiles` (`ON DELETE CASCADE`) and **N:1** to `meal_categories` (`ON DELETE RESTRICT` so referenced categories cannot be removed accidentally), with `NUMERIC(10, 2)` pricing (`price > 0`) and `(provider_id, name)` uniqueness.
+
+### Key Design Decisions
+
+- **UUIDv4 Primary Keys (`gen_random_uuid()`)**: Avoids sequential ID enumeration on public resources while generating defaults at both application and database layers.
+- **Exact Numeric Types**: `NUMERIC(10, 2)` for monetary `price` prevents floating-point rounding drift; `NUMERIC(9, 6)` for `latitude`/`longitude` provides sub-meter precision with `CHECK` bounds and leaves a clean migration path to PostGIS `GEOGRAPHY(POINT, 4326)` later.
+- **VARCHAR + `CHECK` Constraints for States**: Enforces valid values (`role`, `status`, `verification_status`) at the database level without native PostgreSQL `ENUM` migration lock-in.
+- **Selective Indexing**: Only foreign keys and real query predicates are indexed (`users(role, status)`, `provider_profiles(city, verification_status)`, partial coordinates index, `customer_addresses(user_id)`, `meals(provider_id, is_available)`, `meals(category_id, is_available)`), avoiding bloat on low-cardinality standalone boolean flags.
+
 ## Database Migration Commands
 
 Run from `backend/`:
@@ -138,11 +286,29 @@ alembic current
 # Check Alembic heads
 alembic heads
 
+# Verify models match database schema (zero drift)
+alembic check
+
 # Apply all migrations
 alembic upgrade head
 
+# Roll back one or all migrations
+alembic downgrade -1
+alembic downgrade base
+
 # Create a new migration (after adding models in future steps)
 alembic revision --autogenerate -m "describe_change"
+```
+
+### Inspecting the Schema in PostgreSQL
+
+```bash
+# Using Docker Compose db service
+docker compose exec db psql -U postgres -d tiffinconnect -c "\dt"
+docker compose exec db psql -U postgres -d tiffinconnect -c "\d+ meals"
+
+# Or using local psql
+psql -h localhost -p 5432 -U postgres -d tiffinconnect -c "\d+ users"
 ```
 
 ## Local Development Commands
@@ -160,7 +326,14 @@ Tests run with isolated `testing` configuration and do not touch development or 
 
 ```bash
 cd backend
+# Unit & API foundation tests
 pytest -v
+
+# Full suite including isolated PostgreSQL migration & constraint tests
+# Windows PowerShell:
+$env:TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/tiffinconnect_test"; pytest -v
+# Linux/macOS:
+# TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/tiffinconnect_test" pytest -v
 ```
 
 ## Endpoints & Documentation URLs
@@ -170,3 +343,10 @@ pytest -v
 - **OpenAPI Schema:** `http://localhost:8000/openapi.json`
 - **Liveness Probe:** `GET http://localhost:8000/health`
 - **Readiness Probe:** `GET http://localhost:8000/health/ready`
+- **Authentication Endpoints (`/api/v1/auth`):**
+  - `POST /api/v1/auth/register/customer` (`201`)
+  - `POST /api/v1/auth/register/provider` (`201`)
+  - `POST /api/v1/auth/login` (`200`)
+  - `POST /api/v1/auth/refresh` (`200`)
+  - `POST /api/v1/auth/logout` (`200`)
+  - `GET /api/v1/auth/me` (`200`, Bearer access token required)

@@ -21,11 +21,13 @@ TiffinConnect is a hyperlocal multi-vendor tiffin marketplace:
 The backend follows a **modular monolith** architecture inside `backend/`:
 
 - `backend/app/main.py`: FastAPI app factory, lifespan hooks, middleware registration, router mounting.
-- `backend/app/core/`: Cross-cutting infrastructure (`config.py`, `logging.py`, `exceptions.py`).
+- `backend/app/core/`: Cross-cutting infrastructure (`config.py`, `logging.py`, `exceptions.py`, `security.py`).
 - `backend/app/database/`: SQLAlchemy engine/pool, `SessionLocal`, `get_db`, `Base` metadata, model registration.
+- `backend/app/models/`: SQLAlchemy 2.x ORM models (`User`, `RefreshToken`, `ProviderProfile`, `CustomerAddress`, `MealCategory`, `Meal`) and domain enums (`enums.py`).
 - `backend/app/middleware/`: ASGI middleware (`request_id.py`).
-- `backend/app/api/`: Route handlers. Infrastructure probes live at root (`/health`, `/health/ready`); versioned business routes live under `backend/app/api/v1/`.
+- `backend/app/api/`: Route handlers and reusable dependencies (`api/dependencies/auth.py`). Infrastructure probes live at root (`/health`, `/health/ready`); versioned business routes live under `backend/app/api/v1/`.
 - `backend/app/schemas/`: Pydantic v2 request/response schemas.
+- `backend/app/services/`: Business logic, transaction boundaries, and authorization orchestration.
 - `backend/alembic/`: Database migration environment and versioned migration scripts.
 - `backend/tests/`: Isolated Pytest suite (`conftest.py` enforces `ENVIRONMENT=testing`).
 
@@ -40,7 +42,7 @@ When adding domain features (e.g., `auth`, `users`, `providers`, `meals`, `order
 - Python modules, packages, functions, variables: `snake_case`.
 - Classes, Pydantic models, SQLAlchemy models, Exceptions: `PascalCase`.
 - Constants & environment variables: `UPPER_SNAKE_CASE`.
-- Database tables & columns: plural `snake_case` table names (e.g., `tiffin_providers`, `meal_items`) and `snake_case` columns.
+- Database tables & columns: plural `snake_case` table names (e.g., `users`, `provider_profiles`, `customer_addresses`, `meal_categories`, `meals`) and `snake_case` columns.
 - API URLs: lowercase `kebab-case` plural resource paths under `/api/v1` (e.g., `/api/v1/providers`).
 
 ## 5. API Design Conventions
@@ -76,15 +78,17 @@ When adding domain features (e.g., `auth`, `users`, `providers`, `meals`, `order
 
 ## 9. Security Requirements
 
-- **Never trust frontend prices, totals, discounts, or permissions.** Always recalculate order totals from persisted server-side menu prices and verify resource ownership/roles in the service layer.
+- **Never trust frontend prices, totals, discounts, or permissions.** Always recalculate order totals from persisted server-side menu prices and verify resource ownership/roles from current database state (never rely solely on JWT claims).
+- Use Argon2id (`pwdlib`) for passwords and SHA-256 digests (`refresh_tokens.token_hash`) for persisted refresh tokens—never store or log plaintext passwords or raw tokens.
+- Reject untrusted role/status fields on public registration (`extra="forbid"`), normalize emails consistently, and enforce `status == "active"` in `get_current_active_user` and refresh flows.
 - Do not hardcode secrets, API keys, or production credentials in source control.
-- Require explicit production configuration (`ENVIRONMENT=production` must reject `DEBUG=True`, default dev `DATABASE_URL`, and wildcard `*` CORS origins).
+- Require explicit production configuration (`ENVIRONMENT=production` must reject `DEBUG=True`, default dev `DATABASE_URL`, wildcard `*` CORS origins, and missing/short/placeholder `JWT_SECRET_KEY`).
 - Sanitize or restrict user-supplied headers (e.g., `X-Request-ID` format validation).
 
 ## 10. Testing Requirements
 
 - Write Pytest tests for all new endpoints, services, error paths, and edge cases.
-- Use isolated test configuration (`ENVIRONMENT=testing`) and test databases—never run tests against development or production databases.
+- Use isolated test configuration (`ENVIRONMENT=testing`) and test databases (`TEST_DATABASE_URL` for PostgreSQL integration tests)—never run tests against development or production databases.
 - Run the full relevant test suite after edits and report only actually observed results. Never claim tests passed without running them.
 
 ## 11. Environment & Secrets Management
