@@ -2,7 +2,7 @@
 
 TiffinConnect is a hyperlocal multi-vendor tiffin marketplace connecting customers with local home-style meal providers. Customers can discover nearby providers, browse daily menus, place orders, and pay online, while providers manage kitchen profiles, menus, and incoming orders.
 
-> **Current Status:** Step 5 — Customer Address Management APIs.
+> **Current Status:** Step 6 — Basic Public Meal Discovery API.
 
 ## Technology Stack
 
@@ -44,6 +44,7 @@ tiffin/
     │   │   └── v1/
     │   │       ├── addresses.py       # /api/v1/addresses endpoints
     │   │       ├── auth.py            # /api/v1/auth endpoints
+    │   │       ├── discovery.py       # /api/v1/discover public endpoints
     │   │       ├── meal_categories.py # /api/v1/meal-categories endpoint
     │   │       ├── meals.py           # /api/v1/meals endpoints
     │   │       ├── providers.py       # /api/v1/providers endpoints
@@ -70,6 +71,7 @@ tiffin/
     │   │   ├── address.py      # CustomerAddress request/response schemas
     │   │   ├── auth.py         # Auth & user response Pydantic v2 schemas
     │   │   ├── common.py       # Health, readiness, and error schemas
+    │   │   ├── discovery.py    # Public discovery query/response schemas
     │   │   ├── meal.py         # Meal request/response schemas
     │   │   ├── meal_category.py# MealCategory response schema
     │   │   ├── provider.py     # ProviderProfile request/response schemas
@@ -77,6 +79,7 @@ tiffin/
     │   ├── services/
     │   │   ├── address_service.py       # Customer address CRUD & default lock
     │   │   ├── auth_service.py          # Registration, login, rotation, logout
+    │   │   ├── discovery_service.py     # Public meal discovery & cursor paging
     │   │   ├── meal_category_service.py # Active category listing
     │   │   ├── meal_service.py          # Meal CRUD & ownership enforcement
     │   │   └── provider_service.py      # Provider profile read & update
@@ -86,6 +89,7 @@ tiffin/
     │   ├── test_addresses_postgres.py
     │   ├── test_auth_postgres.py
     │   ├── test_auth_unit.py
+    │   ├── test_discovery_postgres.py
     │   ├── test_health.py
     │   ├── test_meal_categories_postgres.py
     │   ├── test_meals_postgres.py
@@ -385,3 +389,6 @@ $env:TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/ti
   - `PATCH /api/v1/addresses/{address_id}` (`200`, active customer owner required)
   - `DELETE /api/v1/addresses/{address_id}` (`204`, active customer owner required)
   - `PATCH /api/v1/addresses/{address_id}/default` (`200`, active customer owner required)
+- **Public Discovery Endpoints (`/api/v1/discover`):**
+  - `GET /api/v1/discover/meals` (`200`, public; supports `category_id`, `city`, `min_price`, `max_price`, `limit`, `cursor`)
+  - `GET /api/v1/discover/meals/{meal_id}` (`200`, public; `404` when missing or ineligible)
