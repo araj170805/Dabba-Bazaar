@@ -2,7 +2,7 @@
 
 TiffinConnect is a hyperlocal multi-vendor tiffin marketplace connecting customers with local home-style meal providers. Customers can discover nearby providers, browse daily menus, place orders, and pay online, while providers manage kitchen profiles, menus, and incoming orders.
 
-> **Current Status:** Step 4 — Provider Profile, Meal Management, and Meal Category APIs.
+> **Current Status:** Step 5 — Customer Address Management APIs.
 
 ## Technology Stack
 
@@ -42,6 +42,7 @@ tiffin/
     │   │   │   └── auth.py     # Auth, RBAC, and ownership dependencies
     │   │   ├── health.py       # /health and /health/ready endpoints
     │   │   └── v1/
+    │   │       ├── addresses.py       # /api/v1/addresses endpoints
     │   │       ├── auth.py            # /api/v1/auth endpoints
     │   │       ├── meal_categories.py # /api/v1/meal-categories endpoint
     │   │       ├── meals.py           # /api/v1/meals endpoints
@@ -66,6 +67,7 @@ tiffin/
     │   │   ├── refresh_token.py# RefreshToken persistence ORM model
     │   │   └── user.py         # User ORM model
     │   ├── schemas/
+    │   │   ├── address.py      # CustomerAddress request/response schemas
     │   │   ├── auth.py         # Auth & user response Pydantic v2 schemas
     │   │   ├── common.py       # Health, readiness, and error schemas
     │   │   ├── meal.py         # Meal request/response schemas
@@ -73,6 +75,7 @@ tiffin/
     │   │   ├── provider.py     # ProviderProfile request/response schemas
     │   │   └── validators.py   # Shared text, email, and phone validators
     │   ├── services/
+    │   │   ├── address_service.py       # Customer address CRUD & default lock
     │   │   ├── auth_service.py          # Registration, login, rotation, logout
     │   │   ├── meal_category_service.py # Active category listing
     │   │   ├── meal_service.py          # Meal CRUD & ownership enforcement
@@ -80,6 +83,7 @@ tiffin/
     │   └── main.py             # FastAPI app factory & lifespan
     ├── tests/
     │   ├── conftest.py         # Isolated test configuration & fixtures
+    │   ├── test_addresses_postgres.py
     │   ├── test_auth_postgres.py
     │   ├── test_auth_unit.py
     │   ├── test_health.py
@@ -374,3 +378,10 @@ $env:TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/ti
   - `DELETE /api/v1/meals/{meal_id}` (`204`, active provider owner required)
 - **Meal Category Endpoints (`/api/v1/meal-categories`):**
   - `GET /api/v1/meal-categories` (`200`, active authenticated user required)
+- **Customer Address Endpoints (`/api/v1/addresses`):**
+  - `POST /api/v1/addresses` (`201`, active customer required)
+  - `GET /api/v1/addresses` (`200`, active customer required)
+  - `GET /api/v1/addresses/{address_id}` (`200`, active customer owner required)
+  - `PATCH /api/v1/addresses/{address_id}` (`200`, active customer owner required)
+  - `DELETE /api/v1/addresses/{address_id}` (`204`, active customer owner required)
+  - `PATCH /api/v1/addresses/{address_id}/default` (`200`, active customer owner required)
