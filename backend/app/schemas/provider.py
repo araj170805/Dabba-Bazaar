@@ -65,9 +65,19 @@ class ProviderProfileUpdateRequest(BaseModel):
     city: str | None = Field(default=None, min_length=2, max_length=100)
     state: str | None = Field(default=None, min_length=2, max_length=100)
     postal_code: str | None = Field(default=None, min_length=3, max_length=20)
-    latitude: Decimal | None = Field(default=None, ge=Decimal("-90"), le=Decimal("90"))
+    latitude: Decimal | None = Field(
+        default=None,
+        ge=Decimal("-90"),
+        le=Decimal("90"),
+        max_digits=9,
+        decimal_places=6,
+    )
     longitude: Decimal | None = Field(
-        default=None, ge=Decimal("-180"), le=Decimal("180")
+        default=None,
+        ge=Decimal("-180"),
+        le=Decimal("180"),
+        max_digits=9,
+        decimal_places=6,
     )
 
     @field_validator("business_name", "address_line_1", "city", "state", "postal_code")

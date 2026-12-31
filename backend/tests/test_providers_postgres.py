@@ -262,6 +262,33 @@ def test_provider_coordinate_validation_rules(
         == 422
     )
 
+    # Boundary 6-decimal-place coordinates succeed
+    boundary_res = pg_client.patch(
+        "/api/v1/providers/me",
+        headers=headers,
+        json={"latitude": "-90.000000", "longitude": "180.000000"},
+    )
+    assert boundary_res.status_code == 200
+    assert Decimal(boundary_res.json()["latitude"]) == Decimal("-90.000000")
+    assert Decimal(boundary_res.json()["longitude"]) == Decimal("180.000000")
+
+    # Excessive decimal precision (>6 decimal places) rejected with 422
+    excessive_lat = pg_client.patch(
+        "/api/v1/providers/me",
+        headers=headers,
+        json={"latitude": "12.9783691", "longitude": "77.640836"},
+    )
+    assert excessive_lat.status_code == 422
+    assert excessive_lat.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    excessive_lon = pg_client.patch(
+        "/api/v1/providers/me",
+        headers=headers,
+        json={"latitude": 12.978369, "longitude": 77.6408361},
+    )
+    assert excessive_lon.status_code == 422
+    assert excessive_lon.json()["error"]["code"] == "VALIDATION_ERROR"
+
 
 def test_provider_patch_rejects_invalid_inputs_empty_body_nulls_and_immutable_fields(
     pg_client: TestClient,
