@@ -433,3 +433,50 @@ def test_provider_endpoints_enforce_auth_roles_status_and_missing_profile(
     assert missing_get.json()["error"]["code"] == "PROVIDER_PROFILE_NOT_FOUND"
     assert missing_patch.status_code == 404
     assert missing_patch.json()["error"]["code"] == "PROVIDER_PROFILE_NOT_FOUND"
+
+
+def test_provider_rejects_refresh_token_and_rolls_back_on_db_error(
+    pg_client: TestClient,
+    pg_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+    from sqlalchemy.exc import IntegrityError
+
+    reg_body, _ = _register_provider(pg_client)
+    refresh_token = reg_body["tokens"]["refresh_token"]
+    access_token = reg_body["tokens"]["access_token"]
+    provider_id = reg_body["provider_profile"]["id"]
+
+    # Refresh token must never be accepted as a Bearer access token
+    refresh_headers = {"Authorization": f"Bearer {refresh_token}"}
+    assert pg_client.get("/api/v1/providers/me", headers=refresh_headers).status_code == 401
+    assert (
+        pg_client.patch(
+            "/api/v1/providers/me", headers=refresh_headers, json={"city": "Pune"}
+        ).status_code
+        == 401
+    )
+
+    # DB IntegrityError during PATCH rolls back and preserves persisted state
+    def failing_commit(self):
+        raise IntegrityError(
+            "UPDATE provider_profiles ...",
+            {},
+            SimpleNamespace(sqlstate="23514", diag=SimpleNamespace(constraint_name="ck_provider")),
+        )
+
+    monkeypatch.setattr(Session, "commit", failing_commit)
+    err_res = pg_client.patch(
+        "/api/v1/providers/me",
+        headers={"Authorization": f"Bearer {access_token}"},
+        json={"city": "ShouldNotPersist"},
+    )
+    monkeypatch.undo()
+    assert err_res.status_code == 400
+    assert err_res.json()["error"]["code"] == "INVALID_PROVIDER_UPDATE"
+
+    with pg_session_factory() as db:
+        row = db.scalar(select(ProviderProfile).where(ProviderProfile.id == provider_id))
+        assert row is not None
+        assert row.city == "Bengaluru"

@@ -325,6 +325,19 @@ def test_list_own_meals_ordering_and_filtering(
     h1 = {"Authorization": f"Bearer {token_1}"}
     h2 = {"Authorization": f"Bearer {token_2}"}
 
+    # Empty menu returns empty list
+    assert pg_client.get("/api/v1/meals/mine", headers=h1).json() == []
+
+    # Invalid query filters return 422
+    assert (
+        pg_client.get("/api/v1/meals/mine?is_available=maybe", headers=h1).status_code
+        == 422
+    )
+    assert (
+        pg_client.get("/api/v1/meals/mine?category_id=not-a-uuid", headers=h1).status_code
+        == 422
+    )
+
     m1 = pg_client.post(
         "/api/v1/meals",
         headers=h1,
@@ -452,6 +465,8 @@ def test_partial_updates_null_handling_and_validation_errors(
         {"category_id": str(cats["veg"]), "name": "A", "price": "100.00"},
         {"category_id": str(cats["veg"]), "name": "Zero Price", "price": "0"},
         {"category_id": str(cats["veg"]), "name": "Neg Price", "price": "-10.00"},
+        {"category_id": str(cats["veg"]), "name": "NaN Price", "price": "NaN"},
+        {"category_id": str(cats["veg"]), "name": "Inf Price", "price": "Infinity"},
         {"category_id": str(cats["veg"]), "name": "Three Decimals", "price": "10.123"},
         {"category_id": str(cats["veg"]), "name": "Too Expensive", "price": "100000000.00"},
         {"category_id": str(cats["veg"]), "name": "Bad URL", "price": "50.00", "image_url": "javascript:alert(1)"},
@@ -460,6 +475,7 @@ def test_partial_updates_null_handling_and_validation_errors(
         {"category_id": str(cats["veg"]), "name": "Relative URL", "price": "50.00", "image_url": "/relative/path.jpg"},
         {"category_id": str(cats["veg"]), "name": "Missing Host URL", "price": "50.00", "image_url": "https://"},
         {"category_id": str(cats["veg"]), "name": "Long URL", "price": "50.00", "image_url": "https://example.com/" + "a" * 500},
+        {"category_id": str(cats["veg"]), "name": "Bool Prep", "price": "50.00", "preparation_time_minutes": True},
         {"category_id": str(cats["veg"]), "name": "Zero Prep", "price": "50.00", "preparation_time_minutes": 0},
         {"category_id": str(cats["veg"]), "name": "Over Prep", "price": "50.00", "preparation_time_minutes": 1441},
         {"category_id": str(cats["veg"]), "name": "Injected Provider", "price": "50.00", "provider_id": str(uuid.uuid4())},
@@ -480,6 +496,7 @@ def test_partial_updates_null_handling_and_validation_errors(
         {"price": "12.345"},
         {"is_available": None},
         {"image_url": "not-a-url"},
+        {"preparation_time_minutes": True},
         {"preparation_time_minutes": 0},
         {"preparation_time_minutes": 1500},
         {"provider_id": str(uuid.uuid4())},
@@ -489,6 +506,58 @@ def test_partial_updates_null_handling_and_validation_errors(
     for bad in invalid_patches:
         res = pg_client.patch(f"/api/v1/meals/{meal_id}", headers=headers, json=bad)
         assert res.status_code == 422, f"Expected 422 for patch {bad}, got {res.status_code}"
+
+    # Invalid meal_id path parameter returns 422
+    assert pg_client.get("/api/v1/meals/not-a-uuid", headers=headers).status_code == 422
+    assert (
+        pg_client.patch(
+            "/api/v1/meals/not-a-uuid", headers=headers, json={"price": "10.00"}
+        ).status_code
+        == 422
+    )
+    assert pg_client.delete("/api/v1/meals/not-a-uuid", headers=headers).status_code == 422
+
+    # Valid Numeric(10, 2) and prep-time boundaries succeed
+    min_boundary = pg_client.post(
+        "/api/v1/meals",
+        headers=headers,
+        json={
+            "category_id": str(cats["veg"]),
+            "name": "Min Boundary Meal",
+            "price": "0.01",
+            "preparation_time_minutes": 1,
+        },
+    )
+    assert min_boundary.status_code == 201
+    assert Decimal(min_boundary.json()["price"]) == Decimal("0.01")
+
+    max_boundary = pg_client.post(
+        "/api/v1/meals",
+        headers=headers,
+        json={
+            "category_id": str(cats["veg"]),
+            "name": "Max Boundary Meal",
+            "price": "99999999.99",
+            "preparation_time_minutes": 1440,
+        },
+    )
+    assert max_boundary.status_code == 201
+    assert Decimal(max_boundary.json()["price"]) == Decimal("99999999.99")
+
+    # Updating non-category fields remains allowed even if the meal's current category is deactivated
+    with pg_session_factory() as db:
+        cat_row = db.get(MealCategory, cats["south"])
+        assert cat_row is not None
+        cat_row.is_active = False
+        db.commit()
+
+    keep_cat_patch = pg_client.patch(
+        f"/api/v1/meals/{meal_id}",
+        headers=headers,
+        json={"price": "240.00"},
+    )
+    assert keep_cat_patch.status_code == 200
+    assert Decimal(keep_cat_patch.json()["price"]) == Decimal("240.00")
 
 
 def test_cross_provider_isolation_and_delete_behaviour(

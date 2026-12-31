@@ -253,6 +253,15 @@ def test_meal_categories_rejects_unauthenticated_and_inactive_users(
     token = reg.json()["tokens"]["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
+    # Refresh token must be rejected with 401
+    refresh_token = reg.json()["tokens"]["refresh_token"]
+    refresh_res = pg_client.get(
+        "/api/v1/meal-categories",
+        headers={"Authorization": f"Bearer {refresh_token}"},
+    )
+    assert refresh_res.status_code == 401
+    assert refresh_res.headers.get("WWW-Authenticate") == "Bearer"
+
     # Pending, suspended, and deactivated users are rejected with 403
     for inactive_status in (
         UserStatus.PENDING.value,

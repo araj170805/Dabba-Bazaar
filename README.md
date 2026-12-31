@@ -2,7 +2,7 @@
 
 TiffinConnect is a hyperlocal multi-vendor tiffin marketplace connecting customers with local home-style meal providers. Customers can discover nearby providers, browse daily menus, place orders, and pay online, while providers manage kitchen profiles, menus, and incoming orders.
 
-> **Current Status:** Step 3 — Authentication, JWT Session Management, and Role-Based Authorization.
+> **Current Status:** Step 4 — Provider Profile, Meal Management, and Meal Category APIs.
 
 ## Technology Stack
 
@@ -42,8 +42,11 @@ tiffin/
     │   │   │   └── auth.py     # Auth, RBAC, and ownership dependencies
     │   │   ├── health.py       # /health and /health/ready endpoints
     │   │   └── v1/
-    │   │       ├── auth.py     # /api/v1/auth endpoints
-    │   │       └── router.py   # Versioned /api/v1 router
+    │   │       ├── auth.py            # /api/v1/auth endpoints
+    │   │       ├── meal_categories.py # /api/v1/meal-categories endpoint
+    │   │       ├── meals.py           # /api/v1/meals endpoints
+    │   │       ├── providers.py       # /api/v1/providers endpoints
+    │   │       └── router.py          # Versioned /api/v1 router
     │   ├── core/
     │   │   ├── config.py       # Pydantic Settings configuration
     │   │   ├── exceptions.py   # AppException & centralized error handlers
@@ -64,16 +67,26 @@ tiffin/
     │   │   └── user.py         # User ORM model
     │   ├── schemas/
     │   │   ├── auth.py         # Auth & user response Pydantic v2 schemas
-    │   │   └── common.py       # Health, readiness, and error schemas
+    │   │   ├── common.py       # Health, readiness, and error schemas
+    │   │   ├── meal.py         # Meal request/response schemas
+    │   │   ├── meal_category.py# MealCategory response schema
+    │   │   ├── provider.py     # ProviderProfile request/response schemas
+    │   │   └── validators.py   # Shared text, email, and phone validators
     │   ├── services/
-    │   │   └── auth_service.py # Registration, login, rotation, logout logic
+    │   │   ├── auth_service.py          # Registration, login, rotation, logout
+    │   │   ├── meal_category_service.py # Active category listing
+    │   │   ├── meal_service.py          # Meal CRUD & ownership enforcement
+    │   │   └── provider_service.py      # Provider profile read & update
     │   └── main.py             # FastAPI app factory & lifespan
     ├── tests/
     │   ├── conftest.py         # Isolated test configuration & fixtures
     │   ├── test_auth_postgres.py
     │   ├── test_auth_unit.py
     │   ├── test_health.py
+    │   ├── test_meal_categories_postgres.py
+    │   ├── test_meals_postgres.py
     │   ├── test_models_postgres.py
+    │   ├── test_providers_postgres.py
     │   └── test_readiness.py
     ├── .dockerignore
     ├── .env.example
@@ -350,3 +363,14 @@ $env:TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/ti
   - `POST /api/v1/auth/refresh` (`200`)
   - `POST /api/v1/auth/logout` (`200`)
   - `GET /api/v1/auth/me` (`200`, Bearer access token required)
+- **Provider Profile Endpoints (`/api/v1/providers`):**
+  - `GET /api/v1/providers/me` (`200`, active provider required)
+  - `PATCH /api/v1/providers/me` (`200`, active provider required)
+- **Meal Management Endpoints (`/api/v1/meals`):**
+  - `POST /api/v1/meals` (`201`, active provider required)
+  - `GET /api/v1/meals/mine` (`200`, active provider required)
+  - `GET /api/v1/meals/{meal_id}` (`200`, active provider owner required)
+  - `PATCH /api/v1/meals/{meal_id}` (`200`, active provider owner required)
+  - `DELETE /api/v1/meals/{meal_id}` (`204`, active provider owner required)
+- **Meal Category Endpoints (`/api/v1/meal-categories`):**
+  - `GET /api/v1/meal-categories` (`200`, active authenticated user required)

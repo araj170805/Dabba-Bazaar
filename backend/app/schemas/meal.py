@@ -78,6 +78,13 @@ class MealCreateRequest(BaseModel):
     def clean_description(cls, value: str | None) -> str | None:
         return normalize_optional_text(value)
 
+    @field_validator("preparation_time_minutes", mode="before")
+    @classmethod
+    def reject_bool_preparation_time(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("preparation_time_minutes must be an integer")
+        return value
+
     @field_validator("image_url")
     @classmethod
     def validate_image_url(cls, value: str | None) -> str | None:
@@ -134,6 +141,13 @@ class MealUpdateRequest(BaseModel):
     @classmethod
     def clean_description(cls, value: str | None) -> str | None:
         return normalize_optional_text(value)
+
+    @field_validator("preparation_time_minutes", mode="before")
+    @classmethod
+    def reject_bool_preparation_time(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("preparation_time_minutes must be an integer")
+        return value
 
     @field_validator("image_url")
     @classmethod
