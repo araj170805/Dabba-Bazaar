@@ -113,3 +113,69 @@ class PublicMealListResponse(BaseModel):
     items: list[PublicMealListItemResponse]
     next_cursor: str | None
     has_more: bool
+
+
+class ProviderDiscoveryQueryParams(BaseModel):
+    """Query parameters for public provider discovery listing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    city: str | None = Field(default=None, max_length=100)
+    limit: int = Field(default=20, ge=1, le=50)
+    cursor: str | None = Field(default=None, max_length=512)
+
+    @field_validator("city")
+    @classmethod
+    def clean_city(cls, value: str | None) -> str | None:
+        return normalize_optional_text(value)
+
+
+class PublicProviderSummaryResponse(BaseModel):
+    """Safe public provider summary (excludes private, contact, and exact address fields)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    business_name: str
+    description: str | None
+    city: str
+    state: str
+    postal_code: str
+    created_at: datetime
+
+
+class PublicProviderListResponse(BaseModel):
+    """Cursor-paginated public provider discovery response."""
+
+    items: list[PublicProviderSummaryResponse]
+    next_cursor: str | None
+    has_more: bool
+
+
+class PublicProviderMealSummary(BaseModel):
+    """Public meal summary returned inside an eligible provider's menu."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    description: str | None
+    price: Decimal
+    image_url: str | None
+    preparation_time_minutes: int | None
+    created_at: datetime
+    category: PublicMealCategorySummary
+
+
+class PublicProviderDetailResponse(BaseModel):
+    """Safe public provider detail with publicly discoverable meals."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    business_name: str
+    description: str | None
+    city: str
+    state: str
+    postal_code: str
+    meals: list[PublicProviderMealSummary]

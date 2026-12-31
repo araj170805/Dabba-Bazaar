@@ -21,22 +21,27 @@ from app.models import (
 )
 from app.schemas.discovery import (
     MealDiscoveryQueryParams,
+    ProviderDiscoveryQueryParams,
     PublicMealDetailResponse,
     PublicMealListItemResponse,
     PublicMealListResponse,
+    PublicProviderDetailResponse,
+    PublicProviderListResponse,
+    PublicProviderMealSummary,
+    PublicProviderSummaryResponse,
 )
 
 
-def _encode_meal_cursor(created_at: datetime, meal_id: uuid.UUID) -> str:
+def _encode_timestamp_cursor(created_at: datetime, item_id: uuid.UUID) -> str:
     payload = {
         "created_at": created_at.isoformat(),
-        "id": str(meal_id),
+        "id": str(item_id),
     }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii")
 
 
-def _decode_meal_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
+def _decode_timestamp_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
     invalid_cursor = BadRequestError(
         message="Invalid pagination cursor",
         code="INVALID_CURSOR",
@@ -112,7 +117,7 @@ def list_public_meals(
         stmt = stmt.where(Meal.price <= params.max_price)
 
     if params.cursor is not None:
-        cursor_created_at, cursor_id = _decode_meal_cursor(params.cursor)
+        cursor_created_at, cursor_id = _decode_timestamp_cursor(params.cursor)
         stmt = stmt.where(
             tuple_(Meal.created_at, Meal.id) < (cursor_created_at, cursor_id)
         )
@@ -126,7 +131,7 @@ def list_public_meals(
     next_cursor: str | None = None
     if has_more and page_rows:
         last_meal = page_rows[-1]
-        next_cursor = _encode_meal_cursor(last_meal.created_at, last_meal.id)
+        next_cursor = _encode_timestamp_cursor(last_meal.created_at, last_meal.id)
 
     return PublicMealListResponse(
         items=[PublicMealListItemResponse.model_validate(meal) for meal in page_rows],
@@ -148,3 +153,96 @@ def get_public_meal_detail(
             code="MEAL_NOT_FOUND",
         )
     return PublicMealDetailResponse.model_validate(meal)
+
+
+def _eligible_providers_base_query() -> Select[tuple[ProviderProfile]]:
+    """Build query selecting only verified providers with active provider accounts."""
+    return (
+        select(ProviderProfile)
+        .join(ProviderProfile.user)
+        .where(
+            ProviderProfile.verification_status == VerificationStatus.VERIFIED.value,
+            User.status == UserStatus.ACTIVE.value,
+            User.role == UserRole.PROVIDER.value,
+        )
+    )
+
+
+def list_public_providers(
+    db: Session,
+    params: ProviderDiscoveryQueryParams,
+) -> PublicProviderListResponse:
+    """List publicly eligible providers newest-first using keyset cursor pagination."""
+    stmt = _eligible_providers_base_query()
+
+    if params.city is not None:
+        stmt = stmt.where(func.lower(ProviderProfile.city) == params.city.lower())
+
+    if params.cursor is not None:
+        cursor_created_at, cursor_id = _decode_timestamp_cursor(params.cursor)
+        stmt = stmt.where(
+            tuple_(ProviderProfile.created_at, ProviderProfile.id)
+            < (cursor_created_at, cursor_id)
+        )
+
+    stmt = stmt.order_by(
+        ProviderProfile.created_at.desc(), ProviderProfile.id.desc()
+    ).limit(params.limit + 1)
+
+    rows = list(db.scalars(stmt).all())
+    has_more = len(rows) > params.limit
+    page_rows = rows[: params.limit]
+
+    next_cursor: str | None = None
+    if has_more and page_rows:
+        last_provider = page_rows[-1]
+        next_cursor = _encode_timestamp_cursor(
+            last_provider.created_at, last_provider.id
+        )
+
+    return PublicProviderListResponse(
+        items=[
+            PublicProviderSummaryResponse.model_validate(provider)
+            for provider in page_rows
+        ],
+        next_cursor=next_cursor,
+        has_more=has_more,
+    )
+
+
+def get_public_provider_detail(
+    db: Session,
+    provider_id: uuid.UUID,
+) -> PublicProviderDetailResponse:
+    """Fetch an eligible provider and its publicly discoverable meals."""
+    provider = db.scalar(
+        _eligible_providers_base_query().where(ProviderProfile.id == provider_id)
+    )
+    if provider is None:
+        raise NotFoundError(
+            message="Provider not found",
+            code="PROVIDER_NOT_FOUND",
+        )
+
+    meals_stmt = (
+        select(Meal)
+        .join(Meal.category)
+        .options(contains_eager(Meal.category))
+        .where(
+            Meal.provider_id == provider.id,
+            Meal.is_available.is_(True),
+            MealCategory.is_active.is_(True),
+        )
+        .order_by(Meal.created_at.desc(), Meal.id.desc())
+    )
+    meals = list(db.scalars(meals_stmt).all())
+
+    return PublicProviderDetailResponse(
+        id=provider.id,
+        business_name=provider.business_name,
+        description=provider.description,
+        city=provider.city,
+        state=provider.state,
+        postal_code=provider.postal_code,
+        meals=[PublicProviderMealSummary.model_validate(meal) for meal in meals],
+    )

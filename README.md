@@ -2,7 +2,7 @@
 
 TiffinConnect is a hyperlocal multi-vendor tiffin marketplace connecting customers with local home-style meal providers. Customers can discover nearby providers, browse daily menus, place orders, and pay online, while providers manage kitchen profiles, menus, and incoming orders.
 
-> **Current Status:** Step 6 — Basic Public Meal Discovery API.
+> **Current Status:** Step 6 — Public Meal & Provider Discovery APIs.
 
 ## Technology Stack
 
@@ -79,7 +79,7 @@ tiffin/
     │   ├── services/
     │   │   ├── address_service.py       # Customer address CRUD & default lock
     │   │   ├── auth_service.py          # Registration, login, rotation, logout
-    │   │   ├── discovery_service.py     # Public meal discovery & cursor paging
+    │   │   ├── discovery_service.py     # Public meal & provider discovery
     │   │   ├── meal_category_service.py # Active category listing
     │   │   ├── meal_service.py          # Meal CRUD & ownership enforcement
     │   │   └── provider_service.py      # Provider profile read & update
@@ -94,6 +94,7 @@ tiffin/
     │   ├── test_meal_categories_postgres.py
     │   ├── test_meals_postgres.py
     │   ├── test_models_postgres.py
+    │   ├── test_provider_discovery_postgres.py
     │   ├── test_providers_postgres.py
     │   └── test_readiness.py
     ├── .dockerignore
@@ -392,3 +393,5 @@ $env:TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/ti
 - **Public Discovery Endpoints (`/api/v1/discover`):**
   - `GET /api/v1/discover/meals` (`200`, public; supports `category_id`, `city`, `min_price`, `max_price`, `limit`, `cursor`)
   - `GET /api/v1/discover/meals/{meal_id}` (`200`, public; `404` when missing or ineligible)
+  - `GET /api/v1/discover/providers` (`200`, public; supports `city`, `limit`, `cursor`)
+  - `GET /api/v1/discover/providers/{provider_id}` (`200`, public; `404` when missing or ineligible)
