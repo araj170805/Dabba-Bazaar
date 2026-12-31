@@ -2,7 +2,7 @@
 
 TiffinConnect is a hyperlocal multi-vendor tiffin marketplace connecting customers with local home-style meal providers. Customers can discover nearby providers, browse daily menus, place orders, and pay online, while providers manage kitchen profiles, menus, and incoming orders.
 
-> **Current Status:** Step 6 — Public Meal & Provider Discovery APIs.
+> **Current Status:** Step 6 — Public Meal & Provider Discovery with `pg_trgm` Typo-Tolerant Search.
 
 ## Technology Stack
 
@@ -96,7 +96,8 @@ tiffin/
     │   ├── test_models_postgres.py
     │   ├── test_provider_discovery_postgres.py
     │   ├── test_providers_postgres.py
-    │   └── test_readiness.py
+    │   ├── test_readiness.py
+    │   └── test_search_postgres.py
     ├── .dockerignore
     ├── .env.example
     ├── Dockerfile
@@ -197,7 +198,7 @@ docker compose down
 
 ## Database Schema & Domain Models
 
-The relational schema (`227f03d892d9` → `588cb5ebec22`) defines six tables in PostgreSQL (`users`, `refresh_tokens`, `provider_profiles`, `customer_addresses`, `meal_categories`, `meals`):
+The relational schema (`227f03d892d9` → `588cb5ebec22` → `42992761fb1a`) defines six tables in PostgreSQL (`users`, `refresh_tokens`, `provider_profiles`, `customer_addresses`, `meal_categories`, `meals`) and enables the `pg_trgm` extension with GIN trigram indexes (`ix_meals_name_trgm`, `ix_provider_profiles_business_name_trgm`):
 
 ```mermaid
 erDiagram
@@ -391,7 +392,7 @@ $env:TEST_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/ti
   - `DELETE /api/v1/addresses/{address_id}` (`204`, active customer owner required)
   - `PATCH /api/v1/addresses/{address_id}/default` (`200`, active customer owner required)
 - **Public Discovery Endpoints (`/api/v1/discover`):**
-  - `GET /api/v1/discover/meals` (`200`, public; supports `category_id`, `city`, `min_price`, `max_price`, `limit`, `cursor`)
+  - `GET /api/v1/discover/meals` (`200`, public; supports `q` typo-tolerant search, `category_id`, `city`, `min_price`, `max_price`, `limit`, `cursor`)
   - `GET /api/v1/discover/meals/{meal_id}` (`200`, public; `404` when missing or ineligible)
-  - `GET /api/v1/discover/providers` (`200`, public; supports `city`, `limit`, `cursor`)
+  - `GET /api/v1/discover/providers` (`200`, public; supports `q` typo-tolerant search, `city`, `limit`, `cursor`)
   - `GET /api/v1/discover/providers/{provider_id}` (`200`, public; `404` when missing or ineligible)

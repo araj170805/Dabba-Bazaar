@@ -9,11 +9,23 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.schemas.validators import normalize_optional_text
 
 
+def _normalize_search_query(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = " ".join(value.split())
+    if not cleaned:
+        raise ValueError("q cannot be empty or whitespace-only")
+    if len(cleaned) > 100:
+        raise ValueError("q must be at most 100 characters")
+    return cleaned
+
+
 class MealDiscoveryQueryParams(BaseModel):
     """Query parameters for public meal discovery listing."""
 
     model_config = ConfigDict(extra="forbid")
 
+    q: str | None = Field(default=None, max_length=200)
     category_id: uuid.UUID | None = None
     city: str | None = Field(default=None, max_length=100)
     min_price: Decimal | None = Field(
@@ -30,6 +42,11 @@ class MealDiscoveryQueryParams(BaseModel):
     )
     limit: int = Field(default=20, ge=1, le=50)
     cursor: str | None = Field(default=None, max_length=512)
+
+    @field_validator("q")
+    @classmethod
+    def clean_query(cls, value: str | None) -> str | None:
+        return _normalize_search_query(value)
 
     @field_validator("city")
     @classmethod
@@ -120,9 +137,15 @@ class ProviderDiscoveryQueryParams(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    q: str | None = Field(default=None, max_length=200)
     city: str | None = Field(default=None, max_length=100)
     limit: int = Field(default=20, ge=1, le=50)
     cursor: str | None = Field(default=None, max_length=512)
+
+    @field_validator("q")
+    @classmethod
+    def clean_query(cls, value: str | None) -> str | None:
+        return _normalize_search_query(value)
 
     @field_validator("city")
     @classmethod

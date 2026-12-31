@@ -50,6 +50,12 @@ class Meal(Base):
         UniqueConstraint("provider_id", "name", name="uq_meals_provider_id_name"),
         Index("ix_meals_provider_available", "provider_id", "is_available"),
         Index("ix_meals_category_available", "category_id", "is_available"),
+        Index(
+            "ix_meals_name_trgm",
+            "name",
+            postgresql_using="gin",
+            postgresql_ops={"name": "gin_trgm_ops"},
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

@@ -59,6 +59,12 @@ class ProviderProfile(Base):
             "longitude",
             postgresql_where=text("latitude IS NOT NULL AND longitude IS NOT NULL"),
         ),
+        Index(
+            "ix_provider_profiles_business_name_trgm",
+            "business_name",
+            postgresql_using="gin",
+            postgresql_ops={"business_name": "gin_trgm_ops"},
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
