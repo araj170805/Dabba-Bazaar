@@ -202,6 +202,35 @@ def test_create_meal_persistence_and_category_validation(
         assert row is not None
         assert row.price == Decimal("149.50")
 
+    # Valid creation including exact 500-character HTTPS image_url boundary
+    exact_500_url = "https://cdn.example.com/meals/" + ("a" * (500 - len("https://cdn.example.com/meals/")))
+    assert len(exact_500_url) == 500
+    http_meal = pg_client.post(
+        "/api/v1/meals",
+        headers=headers,
+        json={
+            "category_id": str(cats["veg"]),
+            "name": "HTTP Image Meal",
+            "price": "95.00",
+            "image_url": exact_500_url,
+        },
+    )
+    assert http_meal.status_code == 201
+    assert http_meal.json()["image_url"] == exact_500_url
+
+    http_scheme_meal = pg_client.post(
+        "/api/v1/meals",
+        headers=headers,
+        json={
+            "category_id": str(cats["veg"]),
+            "name": "Plain HTTP Meal",
+            "price": "90.00",
+            "image_url": "http://cdn.example.com/img.png",
+        },
+    )
+    assert http_scheme_meal.status_code == 201
+    assert http_scheme_meal.json()["image_url"] == "http://cdn.example.com/img.png"
+
     # Nonexistent category -> 404
     missing_cat = pg_client.post(
         "/api/v1/meals",
@@ -426,7 +455,10 @@ def test_partial_updates_null_handling_and_validation_errors(
         {"category_id": str(cats["veg"]), "name": "Three Decimals", "price": "10.123"},
         {"category_id": str(cats["veg"]), "name": "Too Expensive", "price": "100000000.00"},
         {"category_id": str(cats["veg"]), "name": "Bad URL", "price": "50.00", "image_url": "javascript:alert(1)"},
+        {"category_id": str(cats["veg"]), "name": "Data URL", "price": "50.00", "image_url": "data:text/plain;base64,SGVsbG8="},
         {"category_id": str(cats["veg"]), "name": "FTP URL", "price": "50.00", "image_url": "ftp://example.com/a.jpg"},
+        {"category_id": str(cats["veg"]), "name": "Relative URL", "price": "50.00", "image_url": "/relative/path.jpg"},
+        {"category_id": str(cats["veg"]), "name": "Missing Host URL", "price": "50.00", "image_url": "https://"},
         {"category_id": str(cats["veg"]), "name": "Long URL", "price": "50.00", "image_url": "https://example.com/" + "a" * 500},
         {"category_id": str(cats["veg"]), "name": "Zero Prep", "price": "50.00", "preparation_time_minutes": 0},
         {"category_id": str(cats["veg"]), "name": "Over Prep", "price": "50.00", "preparation_time_minutes": 1441},
@@ -485,15 +517,15 @@ def test_cross_provider_isolation_and_delete_behaviour(
     assert own_get.status_code == 200
     assert own_get.json()["id"] == meal_id
 
-    # Another provider gets 403 on GET, PATCH, DELETE
+    # Another provider gets 404 MEAL_NOT_FOUND on GET, PATCH, DELETE
     for method, kwargs in [
         ("GET", {}),
         ("PATCH", {"json": {"price": "99.00"}}),
         ("DELETE", {}),
     ]:
         res = pg_client.request(method, f"/api/v1/meals/{meal_id}", headers=h2, **kwargs)
-        assert res.status_code == 403
-        assert res.json()["error"]["code"] == "FORBIDDEN_RESOURCE"
+        assert res.status_code == 404
+        assert res.json()["error"]["code"] == "MEAL_NOT_FOUND"
 
     # Meal remains unchanged in DB
     with pg_session_factory() as db:
@@ -596,3 +628,112 @@ def test_meal_endpoints_enforce_auth_roles_and_inactive_provider_restrictions(
     missing_res = pg_client.get("/api/v1/meals/mine", headers=prov_headers)
     assert missing_res.status_code == 404
     assert missing_res.json()["error"]["code"] == "PROVIDER_PROFILE_NOT_FOUND"
+
+
+def test_postgres_integrity_error_diagnostic_mapping_and_rollback(
+    pg_client: TestClient,
+    pg_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+    from sqlalchemy.exc import IntegrityError
+    from app.services import meal_service
+
+    cats = _seed_categories(pg_session_factory)
+    _, token = _register_provider(pg_client)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    first = pg_client.post(
+        "/api/v1/meals",
+        headers=headers,
+        json={"category_id": str(cats["veg"]), "name": "Diagnostic Thali", "price": "150.00"},
+    )
+    assert first.status_code == 201
+    meal_id = first.json()["id"]
+
+    # 1. Real PostgreSQL uq_meals_provider_id_name violation (bypassing pre-check select)
+    orig_scalar = Session.scalar
+
+    def bypass_duplicate_select(self, statement, *args, **kwargs):
+        sql_text = str(statement)
+        if "FROM meals" in sql_text and "meals.name =" in sql_text:
+            return None
+        return orig_scalar(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(Session, "scalar", bypass_duplicate_select)
+    dup_db_res = pg_client.post(
+        "/api/v1/meals",
+        headers=headers,
+        json={"category_id": str(cats["veg"]), "name": "Diagnostic Thali", "price": "160.00"},
+    )
+    monkeypatch.undo()
+    assert dup_db_res.status_code == 409
+    assert dup_db_res.json()["error"]["code"] == "MEAL_ALREADY_EXISTS"
+
+    # 2. Real PostgreSQL fk_meals_category_id_meal_categories violation
+    monkeypatch.setattr(meal_service, "_validate_active_category", lambda db, cid: None)
+    fk_db_res = pg_client.post(
+        "/api/v1/meals",
+        headers=headers,
+        json={"category_id": str(uuid.uuid4()), "name": "FK Viol Meal", "price": "160.00"},
+    )
+    monkeypatch.undo()
+    assert fk_db_res.status_code == 404
+    assert fk_db_res.json()["error"]["code"] == "CATEGORY_NOT_FOUND"
+
+    # 3. Unrelated IntegrityError on write (e.g. pk_meals) must NOT map to duplicate meal or missing category
+    real_commit = Session.commit
+
+    def raise_unrelated_write_integrity(self):
+        fake_orig = SimpleNamespace(
+            sqlstate="23505",
+            diag=SimpleNamespace(constraint_name="pk_meals", table_name="meals"),
+        )
+        raise IntegrityError("INSERT INTO meals ...", {}, fake_orig)
+
+    monkeypatch.setattr(Session, "commit", raise_unrelated_write_integrity)
+    unrelated_write = pg_client.post(
+        "/api/v1/meals",
+        headers=headers,
+        json={"category_id": str(cats["veg"]), "name": "Unrelated Error Meal", "price": "120.00"},
+    )
+    monkeypatch.setattr(Session, "commit", real_commit)
+    assert unrelated_write.status_code == 500
+    assert unrelated_write.json()["error"]["code"] == "INTERNAL_SERVER_ERROR"
+    with pg_session_factory() as db:
+        assert db.scalar(select(Meal).where(Meal.name == "Unrelated Error Meal")) is None
+
+    # 4. Unrelated IntegrityError on DELETE must NOT map to 409 MEAL_IN_USE
+    def raise_unrelated_delete_integrity(self):
+        fake_orig = SimpleNamespace(
+            sqlstate="23514",
+            diag=SimpleNamespace(constraint_name="ck_unrelated", table_name="meals"),
+        )
+        raise IntegrityError("DELETE FROM meals ...", {}, fake_orig)
+
+    monkeypatch.setattr(Session, "commit", raise_unrelated_delete_integrity)
+    unrelated_del = pg_client.delete(f"/api/v1/meals/{meal_id}", headers=headers)
+    monkeypatch.setattr(Session, "commit", real_commit)
+    assert unrelated_del.status_code == 500
+    assert unrelated_del.json()["error"]["code"] == "INTERNAL_SERVER_ERROR"
+
+    # 5. Referencing FK violation (sqlstate=23503 from another table) on DELETE maps to 409 MEAL_IN_USE
+    def raise_referencing_fk_delete(self):
+        fake_orig = SimpleNamespace(
+            sqlstate="23503",
+            diag=SimpleNamespace(
+                constraint_name="fk_order_items_meal_id_meals",
+                table_name="order_items",
+            ),
+        )
+        raise IntegrityError("DELETE FROM meals ...", {}, fake_orig)
+
+    monkeypatch.setattr(Session, "commit", raise_referencing_fk_delete)
+    fk_del = pg_client.delete(f"/api/v1/meals/{meal_id}", headers=headers)
+    monkeypatch.setattr(Session, "commit", real_commit)
+    assert fk_del.status_code == 409
+    assert fk_del.json()["error"]["code"] == "MEAL_IN_USE"
+
+    # Meal still exists because failed deletes rolled back cleanly
+    with pg_session_factory() as db:
+        assert db.get(Meal, uuid.UUID(meal_id)) is not None

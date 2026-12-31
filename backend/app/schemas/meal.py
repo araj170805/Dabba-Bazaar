@@ -10,6 +10,7 @@ from pydantic import (
     Field,
     HttpUrl,
     TypeAdapter,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -27,7 +28,7 @@ def _validate_image_url(value: str | None) -> str | None:
         raise ValueError("image_url must be at most 500 characters")
     try:
         _IMAGE_URL_ADAPTER.validate_python(cleaned)
-    except Exception as exc:
+    except ValidationError as exc:
         raise ValueError("image_url must be a valid HTTP or HTTPS URL") from exc
     return cleaned
 

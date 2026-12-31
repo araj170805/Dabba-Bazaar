@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import (
     BadRequestError,
     ConflictError,
-    ForbiddenError,
     NotFoundError,
 )
 from app.core.logging import get_logger
@@ -34,41 +33,67 @@ def _validate_active_category(db: Session, category_id: uuid.UUID) -> MealCatego
     return category
 
 
+_MEAL_NAME_UNIQUE_CONSTRAINT = "uq_meals_provider_id_name"
+_MEAL_CATEGORY_FK_CONSTRAINT = "fk_meals_category_id_meal_categories"
+_MEAL_PROVIDER_FK_CONSTRAINT = "fk_meals_provider_id_provider_profiles"
+_MEAL_CHECK_CONSTRAINTS = frozenset(
+    {
+        "ck_meals_name_not_empty",
+        "ck_meals_price_positive",
+        "ck_meals_preparation_time_valid",
+    }
+)
+_PG_FOREIGN_KEY_VIOLATION_SQLSTATE = "23503"
+
+
 def _get_owned_meal(
     db: Session,
     meal_id: uuid.UUID,
     provider: ProviderProfile,
 ) -> Meal:
-    meal = db.get(Meal, meal_id)
+    meal = db.scalar(
+        select(Meal).where(
+            Meal.id == meal_id,
+            Meal.provider_id == provider.id,
+        )
+    )
     if meal is None:
         raise NotFoundError(
             message="Meal not found",
             code="MEAL_NOT_FOUND",
         )
-    if meal.provider_id != provider.id:
-        raise ForbiddenError(
-            message="You do not have permission to access this meal",
-            code="FORBIDDEN_RESOURCE",
-        )
     return meal
 
 
-def _map_meal_integrity_error(exc: IntegrityError) -> BadRequestError | ConflictError | NotFoundError:
-    diag = str(getattr(exc, "orig", exc)).lower()
-    if "uq_meals_provider_id_name" in diag or ("provider_id" in diag and "name" in diag):
+def _extract_pg_diag(exc: IntegrityError) -> tuple[str | None, str | None, str | None]:
+    orig = getattr(exc, "orig", None)
+    sqlstate = getattr(orig, "sqlstate", None)
+    diag = getattr(orig, "diag", None)
+    constraint_name = getattr(diag, "constraint_name", None)
+    table_name = getattr(diag, "table_name", None)
+    return sqlstate, constraint_name, table_name
+
+
+def _map_meal_write_integrity_error(
+    exc: IntegrityError,
+) -> BadRequestError | ConflictError | NotFoundError | None:
+    _, constraint_name, _ = _extract_pg_diag(exc)
+    if constraint_name == _MEAL_NAME_UNIQUE_CONSTRAINT:
         return ConflictError(
             message="A meal with this name already exists in your menu",
             code="MEAL_ALREADY_EXISTS",
         )
-    if "fk_meals_category_id" in diag or "category_id" in diag:
+    if constraint_name == _MEAL_CATEGORY_FK_CONSTRAINT:
         return NotFoundError(
             message="Meal category not found",
             code="CATEGORY_NOT_FOUND",
         )
-    return BadRequestError(
-        message="Meal data violates database constraints",
-        code="INVALID_MEAL_DATA",
-    )
+    if constraint_name in _MEAL_CHECK_CONSTRAINTS:
+        return BadRequestError(
+            message="Meal data violates database constraints",
+            code="INVALID_MEAL_DATA",
+        )
+    return None
 
 
 def create_meal(
@@ -107,7 +132,10 @@ def create_meal(
         db.refresh(meal)
     except IntegrityError as exc:
         db.rollback()
-        raise _map_meal_integrity_error(exc) from exc
+        mapped = _map_meal_write_integrity_error(exc)
+        if mapped is not None:
+            raise mapped from exc
+        raise
     except Exception:
         db.rollback()
         raise
@@ -183,7 +211,10 @@ def update_provider_meal(
         db.refresh(meal)
     except IntegrityError as exc:
         db.rollback()
-        raise _map_meal_integrity_error(exc) from exc
+        mapped = _map_meal_write_integrity_error(exc)
+        if mapped is not None:
+            raise mapped from exc
+        raise
     except Exception:
         db.rollback()
         raise
@@ -211,10 +242,20 @@ def delete_provider_meal(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise ConflictError(
-            message="Meal cannot be deleted because it is referenced by other records",
-            code="MEAL_IN_USE",
-        ) from exc
+        sqlstate, constraint_name, table_name = _extract_pg_diag(exc)
+        is_referencing_fk = (
+            sqlstate == _PG_FOREIGN_KEY_VIOLATION_SQLSTATE
+            and constraint_name is not None
+            and constraint_name
+            not in {_MEAL_CATEGORY_FK_CONSTRAINT, _MEAL_PROVIDER_FK_CONSTRAINT}
+            and table_name != "meals"
+        )
+        if is_referencing_fk:
+            raise ConflictError(
+                message="Meal cannot be deleted because it is referenced by other records",
+                code="MEAL_IN_USE",
+            ) from exc
+        raise
     except Exception:
         db.rollback()
         raise
