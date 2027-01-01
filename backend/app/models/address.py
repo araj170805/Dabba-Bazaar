@@ -42,6 +42,11 @@ class CustomerAddress(Base):
             "longitude IS NULL OR (longitude >= -180 AND longitude <= 180)",
             name="longitude_range",
         ),
+        CheckConstraint(
+            "(latitude IS NULL AND longitude IS NULL) "
+            "OR (latitude IS NOT NULL AND longitude IS NOT NULL)",
+            name="coordinates_pair",
+        ),
         Index("ix_customer_addresses_user_id", "user_id"),
         Index(
             "uq_customer_addresses_default_per_user",

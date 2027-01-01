@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.exceptions import (
+    AppException,
+    BadRequestError,
     ConflictError,
     ForbiddenError,
     UnauthorizedError,
@@ -42,6 +44,7 @@ from app.schemas.auth import (
     TokenPairResponse,
     UserPublicResponse,
 )
+from app.schemas.validators import validate_coordinate_pair
 
 logger = get_logger(__name__)
 
@@ -75,10 +78,25 @@ def _issue_session_tokens(
     return tokens, jti
 
 
-def _map_registration_integrity_error(exc: IntegrityError) -> ConflictError:
-    """Translate PostgreSQL unique constraint failures into safe 409 errors."""
-    diag_message = str(getattr(exc, "orig", exc)).lower()
-    if "phone" in diag_message:
+def _map_registration_integrity_error(exc: IntegrityError) -> AppException:
+    """Translate PostgreSQL constraint failures into safe application errors."""
+    orig = getattr(exc, "orig", None)
+    diag = getattr(orig, "diag", None)
+    constraint_name = getattr(diag, "constraint_name", None) or ""
+    sqlstate = getattr(orig, "sqlstate", None)
+
+    if sqlstate == "23514" or constraint_name in {
+        "ck_provider_profiles_coordinates_pair",
+        "ck_provider_profiles_latitude_range",
+        "ck_provider_profiles_longitude_range",
+    }:
+        return BadRequestError(
+            message="Latitude and longitude must be valid paired coordinates",
+            code="INVALID_COORDINATES",
+        )
+
+    diag_message = str(orig or exc).lower()
+    if "phone" in constraint_name or "phone" in diag_message:
         return ConflictError(
             message="An account with this phone number already exists",
             code="PHONE_ALREADY_EXISTS",
@@ -177,6 +195,17 @@ def register_provider(
     settings: Settings,
 ) -> AuthResponse:
     """Atomically register a provider user and their kitchen profile."""
+    try:
+        validated_latitude, validated_longitude = validate_coordinate_pair(
+            payload.latitude,
+            payload.longitude,
+        )
+    except ValueError as exc:
+        raise BadRequestError(
+            message=str(exc),
+            code="INVALID_COORDINATES",
+        ) from exc
+
     _check_account_duplicates(
         db,
         email=payload.email,
@@ -204,8 +233,8 @@ def register_provider(
             city=payload.city,
             state=payload.state,
             postal_code=payload.postal_code,
-            latitude=payload.latitude,
-            longitude=payload.longitude,
+            latitude=validated_latitude,
+            longitude=validated_longitude,
             verification_status=VerificationStatus.PENDING.value,
         )
         db.add(profile)

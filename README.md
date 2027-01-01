@@ -83,6 +83,8 @@ tiffin/
     │   │   ├── meal_category_service.py # Active category listing
     │   │   ├── meal_service.py          # Meal CRUD & ownership enforcement
     │   │   └── provider_service.py      # Provider profile read & update
+    │   ├── utils/
+    │   │   └── geo.py          # Bounding-box & clamped SQL Haversine helpers
     │   └── main.py             # FastAPI app factory & lifespan
     ├── tests/
     │   ├── conftest.py         # Isolated test configuration & fixtures
@@ -90,6 +92,8 @@ tiffin/
     │   ├── test_auth_postgres.py
     │   ├── test_auth_unit.py
     │   ├── test_discovery_postgres.py
+    │   ├── test_geo_postgres.py
+    │   ├── test_geo_unit.py
     │   ├── test_health.py
     │   ├── test_meal_categories_postgres.py
     │   ├── test_meals_postgres.py
@@ -294,7 +298,7 @@ erDiagram
 ### Key Design Decisions
 
 - **UUIDv4 Primary Keys (`gen_random_uuid()`)**: Avoids sequential ID enumeration on public resources while generating defaults at both application and database layers.
-- **Exact Numeric Types**: `NUMERIC(10, 2)` for monetary `price` prevents floating-point rounding drift; `NUMERIC(9, 6)` for `latitude`/`longitude` provides sub-meter precision with `CHECK` bounds and leaves a clean migration path to PostGIS `GEOGRAPHY(POINT, 4326)` later.
+- **Exact Numeric Types**: `NUMERIC(10, 2)` for monetary `price` prevents floating-point rounding drift; `NUMERIC(9, 6)` for `latitude`/`longitude` provides sub-meter precision with `CHECK` bounds, database-enforced coordinate pairing (`ck_*_coordinates_pair`), and leaves a clean migration path to PostGIS `GEOGRAPHY(POINT, 4326)` later.
 - **VARCHAR + `CHECK` Constraints for States**: Enforces valid values (`role`, `status`, `verification_status`) at the database level without native PostgreSQL `ENUM` migration lock-in.
 - **Selective Indexing**: Only foreign keys and real query predicates are indexed (`users(role, status)`, `provider_profiles(city, verification_status)`, partial coordinates index, `customer_addresses(user_id)`, `meals(provider_id, is_available)`, `meals(category_id, is_available)`), avoiding bloat on low-cardinality standalone boolean flags.
 

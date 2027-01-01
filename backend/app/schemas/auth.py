@@ -5,12 +5,20 @@ from decimal import Decimal
 from typing import Literal
 import uuid
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.schemas.validators import (
     normalize_email,
     normalize_optional_text,
     normalize_required_text,
+    validate_coordinate_pair,
     validate_phone,
 )
 
@@ -70,10 +78,27 @@ class ProviderRegisterRequest(CustomerRegisterRequest):
     city: str = Field(min_length=2, max_length=100)
     state: str = Field(min_length=2, max_length=100)
     postal_code: str = Field(min_length=3, max_length=20)
-    latitude: Decimal | None = Field(default=None, ge=Decimal("-90"), le=Decimal("90"))
-    longitude: Decimal | None = Field(
-        default=None, ge=Decimal("-180"), le=Decimal("180")
+    latitude: Decimal | None = Field(
+        default=None,
+        ge=Decimal("-90"),
+        le=Decimal("90"),
+        max_digits=9,
+        decimal_places=6,
+        allow_inf_nan=False,
     )
+    longitude: Decimal | None = Field(
+        default=None,
+        ge=Decimal("-180"),
+        le=Decimal("180"),
+        max_digits=9,
+        decimal_places=6,
+        allow_inf_nan=False,
+    )
+
+    @model_validator(mode="after")
+    def validate_coordinates(self) -> "ProviderRegisterRequest":
+        validate_coordinate_pair(self.latitude, self.longitude)
+        return self
 
     @field_validator("business_name", "address_line_1", "city", "state", "postal_code")
     @classmethod
